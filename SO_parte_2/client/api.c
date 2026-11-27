@@ -174,6 +174,40 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
 int cloudIst_disconnect(void){
     //TODO close pipes
+    // acho q eh mais fácil botar aq o q tem q fazer de qualquer maneira 
+    // 1- avisar de que vamos embora com o opcode 2 para o servidor
+    // 2- fechar os dois pipes com close
+    // 3- apagar os dois ficheiros fifo com o unlink 
+
+    if (req_fd == -1 || resp_fd == -1){ // para o caso de não ter conectado ainda
+        fprintf(stderr, "It's not connected with the server");
+        return 1; 
+    }
+
+    //passo um:
+    char opcode = (char) DISCONNECT; // o valor tá lá no api.h 
+    int failed = 0;
+
+    if (write_all(req_fd, &opcode, 1) != 1) {
+        fprintf(stderr, "Fail to disconnect");
+        failed = 1; 
+    }
+
+    // passo 2
+    close(req_fd);
+    close(resp_fd);
+    req_fd = -1;
+    resp_fd = -1; 
+
+    // passo 3 
+    unlink(saved_req_path);
+    unlink(saved_resp_path);
+
+    //caso deu merda ao mandar, mostrar erro 
+    if (failed){
+        return 1;
+    }
+
     printf("Implement me pls\n");
     return 0;
 }
