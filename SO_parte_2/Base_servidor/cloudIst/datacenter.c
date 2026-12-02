@@ -350,11 +350,6 @@ int datacenter_run(DataCenter *dc, size_t num_servers, Resources *resources, cha
   dc->num_servers = num_servers;
   dc->local_cores = local_cores;
 
-  if(datacenter_process_all_config_files(dc, input_dir, num_workers)) {
-    fprintf(stderr, "Failed to parse all config files.\n");
-    return 1;
-  }
-
   return 0;
 }
 
