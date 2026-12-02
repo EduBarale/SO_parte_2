@@ -268,13 +268,73 @@ int cloudIst_define(VMType vm_type) {
     }
     return 1;
 
-    printf("Implement me pls\n");
+    printf("Implement me pls\n"); //nunca vai ser implementado, em tese
     return 0;
 }
 
 int cloudIst_reserve(Reservation reservation) {
     (void) reservation;
     //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
+    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
+    if (req_fd == -1 || resp_fd == -1) {
+        fprintf(stderr, "Not connected to the server.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- o número de itens tem de caber no array (máximo 32) ---
+    if (reservation.items_count == 0 || reservation.items_count > MAX_RESERVATIONS_ITEMS) {
+        fprintf(stderr, "Invalid number of items in reservation.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
+    // O buffer tem o tamanho MÁXIMO possível (32 itens). Só enviamos a parte usada (off).
+    char msg[1 + MAX_STRING_SIZE + sizeof(size_t)
+             + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+    memset(msg, 0, sizeof(msg));
+
+    size_t off = 0;
+
+    msg[off] = (char) RESERVE;          // RESERVE = 4, vem do api.h
+    off += 1;
+
+    strcpy(msg + off, reservation.id);  // id da reserva (40 bytes)
+    off += MAX_STRING_SIZE;
+
+    memcpy(msg + off, &reservation.items_count, sizeof(size_t));   // quantos itens vêm a seguir
+    off += sizeof(size_t);
+
+    // um bloco de 56 bytes por cada item
+    for (size_t i = 0; i < reservation.items_count; i++) {
+        strcpy(msg + off, reservation.items[i].vm_type_id);
+        off += MAX_STRING_SIZE;
+
+        memcpy(msg + off, &reservation.items[i].amount, sizeof(size_t));
+        off += sizeof(size_t);
+
+        memcpy(msg + off, &reservation.items[i].server_id, sizeof(size_t));
+        off += sizeof(size_t);
+    }
+
+    // ACRESCENTADO --- Passo 2: enviar o pedido (só os `off` bytes usados) ---
+    if (write_all(req_fd, msg, off) != 1) {
+        fprintf(stderr, "Failed to send reserve request.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) ---
+    char result;
+    if (read_all(resp_fd, &result, 1) != 1) {
+        fprintf(stderr, "Failed to read reserve response.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 4: 0 = sucesso -> devolve 0; senão devolve 1 ---
+    if (result == 0) {
+        return 0;
+    }
+    return 1;
+
     printf("Implement me pls\n");
     return 0;
 }
@@ -282,12 +342,101 @@ int cloudIst_reserve(Reservation reservation) {
 int cloudIst_run(char *reservation_id) {
     (void) reservation_id;
     //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
+
+    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
+    if (req_fd == -1 || resp_fd == -1) {
+        fprintf(stderr, "Not connected to the server.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
+    // Formato: OP_CODE | reservation_id (40 bytes)
+    char msg[1 + MAX_STRING_SIZE];
+    memset(msg, 0, sizeof(msg));                    // tudo a '\0'
+
+    msg[0] = (char) EXE;                            // EXE = 5, vem do api.h
+    strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);   // copia o id (máx. 39 chars)
+
+    // ACRESCENTADO --- Passo 2: enviar o pedido ---
+    if (write_all(req_fd, msg, sizeof(msg)) != 1) {
+        fprintf(stderr, "Failed to send run request.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) ---
+    char result;
+    if (read_all(resp_fd, &result, 1) != 1) {
+        fprintf(stderr, "Failed to read run response.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 4: 0 = sucesso -> devolve 0; senão devolve 1 ---
+    if (result == 0) {
+        return 0;
+    }
+    return 1;
+
     printf("Implement me pls\n");
     return 0;
 }
 
 int cloudIst_list_vms() {
     //TODO: send List command to the server (through the request pipe) and wait for the response (through the response pipe)
+
+    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
+    if (req_fd == -1 || resp_fd == -1) {
+        fprintf(stderr, "Not connected to the server.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 1: enviar o pedido (só o opcode) ---
+    char opcode = (char) LIST;                  // LIST = 6, vem do api.h
+    if (write_all(req_fd, &opcode, 1) != 1) {
+        fprintf(stderr, "Failed to send list request.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 2: ler o cabeçalho da resposta: result | num_vms ---
+    char result;
+    size_t num_vms;
+    if (read_all(resp_fd, &result, 1) != 1 ||
+        read_all(resp_fd, &num_vms, sizeof(size_t)) != 1) {
+        fprintf(stderr, "Failed to read list response.\n");
+        return 1;
+    }
+
+    if (result != 0) {          // o servidor disse que deu erro (já não vêm VMs)
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 3: ler as VMs, uma de cada vez, e imprimir ---
+    for (size_t i = 0; i < num_vms; i++) {
+        char vm_id[MAX_VM_ID_STRING];
+        char vm_type_id[MAX_STRING_SIZE];
+        int vm_client_id;
+        size_t server_id;
+        char vm_state;
+
+        // mesma ordem em que o servidor escreve
+        if (read_all(resp_fd, vm_id, MAX_VM_ID_STRING) != 1 ||
+            read_all(resp_fd, vm_type_id, MAX_STRING_SIZE) != 1 ||
+            read_all(resp_fd, &vm_client_id, sizeof(int)) != 1 ||
+            read_all(resp_fd, &server_id, sizeof(size_t)) != 1 ||
+            read_all(resp_fd, &vm_state, 1) != 1) {
+            fprintf(stderr, "Failed to read VM from list response.\n");
+            return 1;
+        }
+
+        // garantir que as strings terminam em '\0'
+        vm_id[MAX_VM_ID_STRING - 1] = '\0';
+        vm_type_id[MAX_STRING_SIZE - 1] = '\0';
+
+        // a função que já existia no api.c
+        print_vm(vm_id, vm_type_id, server_id, vm_state);
+    }
+
+    return 0;
+
     printf("Implement me pls\n");
 
     //TODO: dont forget to print output to stdout using the format from function print_vm()
