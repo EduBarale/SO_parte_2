@@ -155,6 +155,7 @@ static int reservation_apply(DataCenter *dc, Reservation *reservation){
 			new_vm->type = item->vm_type;
 			new_vm->server = server;
 			new_vm->state = VM_STATE_RESERVED;
+			new_vm->client_id = reservation->client_id;     // ACRESCENTADO: a VM fica a saber de quem é
 
 			resources_sub(&server->available, item->vm_type->required);
 
