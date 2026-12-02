@@ -24,6 +24,85 @@ typedef enum {
     NOOP = 7
 } Opcode;
 
+// ACRESCENTADO: tamanho de UMA VM na resposta do list
+// vm_id (44) + vm_type_id (40) + client_id (4) + server_id (8) + vm_state (1) = 97
+#define LIST_RECORD_SIZE (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1)
+
+// ACRESCENTADO: monta a lista de todas as VMs e envia-a ao cliente
+// Devolve 0 se conseguiu enviar uma resposta (boa ou de erro), 1 se o envio falhou.
+static int send_vm_list(DataCenter *dc, int resp_fd) {
+
+    // Trancamos o datacenter: ninguém pode criar nem destruir VMs enquanto lemos.
+    pthread_mutex_lock(&dc->lock);
+
+    // 1) Contar as VMs de todos os servidores
+    size_t num_vms = 0;
+    for (size_t i = 0; i < dc->num_servers; i++) {
+        num_vms += dc->servers[i].num_hosted_vms;
+    }
+
+    // 2) Reservar memória para a resposta inteira (calloc põe tudo a '\0')
+    size_t total_size = 1 + sizeof(size_t) + num_vms * LIST_RECORD_SIZE;
+    char *answer = calloc(1, total_size);
+
+    if (answer == NULL) {
+        pthread_mutex_unlock(&dc->lock);
+
+        // sem memória: respondemos com erro (result=1, num_vms=0)
+        char error_answer[1 + sizeof(size_t)] = {0};
+        error_answer[0] = 1;
+        if (write_all(resp_fd, error_answer, sizeof(error_answer)) != 1) {
+            return 1;
+        }
+        return 0;
+    }
+
+    // 3) Cabeçalho: result | num_vms
+    size_t off = 0;
+
+    answer[off] = 0;                                    // result = 0 -> sucesso
+    off += 1;
+    memcpy(answer + off, &num_vms, sizeof(size_t));
+    off += sizeof(size_t);
+
+    // 4) Uma entrada por VM, percorrendo todos os servidores
+    for (size_t i = 0; i < dc->num_servers; i++) {
+        Server *server = &dc->servers[i];
+
+        for (size_t j = 0; j < server->num_hosted_vms; j++) {
+            VM *vm = server->hosted_vms[j];
+            size_t server_id = server->id;
+
+            strncpy(answer + off, vm->id, MAX_VM_ID_STRING - 1);
+            off += MAX_VM_ID_STRING;
+
+            strncpy(answer + off, vm->type->id, MAX_STRING_SIZE - 1);
+            off += MAX_STRING_SIZE;
+
+            memcpy(answer + off, &vm->client_id, sizeof(int));
+            off += sizeof(int);
+
+            memcpy(answer + off, &server_id, sizeof(size_t));
+            off += sizeof(size_t);
+
+            answer[off] = (char) vm->state;             // RESERVED, RUNNING, ...
+            off += 1;
+        }
+    }
+
+    // Já copiámos tudo para o nosso buffer, podemos largar o datacenter.
+    pthread_mutex_unlock(&dc->lock);
+
+    // 5) Enviar (já sem o lock)
+    int send_failed = 0;
+    if (write_all(resp_fd, answer, off) != 1) {
+        send_failed = 1;
+    }
+
+    free(answer);
+    return send_failed;
+}
+
 // ACRESCENTADO: atende UM cliente do princípio ao fim (connect -> pedidos -> disconnect)
 static void handle_session(DataCenter *dc, const char *req_path, const char *resp_path, unsigned int client_id) {
 
@@ -71,6 +150,8 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
     }
 
     datacenter_printf("Client %u connected.\n", client_id);
+
+    int has_reservation = 0; 
 
     // 3) Ciclo da sessão: ler o opcode de cada pedido
     while (1) {
@@ -124,6 +205,110 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
             }
 
             continue;       // volta ao início do ciclo, à espera do próximo pedido
+        }
+
+         // ACRESCENTADO --- comando RESERVE ---
+        if (opcode == RESERVE) {
+            Reservation reservation;
+            memset(&reservation, 0, sizeof(reservation));    // tudo a zero
+
+            size_t items_count;
+
+            // 1) Ler o cabeçalho: id da reserva e número de itens
+            if (read_all(req_fd, reservation.id, MAX_STRING_SIZE) != 1 ||
+                read_all(req_fd, &items_count, sizeof(size_t)) != 1) {
+                datacenter_printf("Client %u: failed to read reserve request.\n", client_id);
+                break;
+            }
+            reservation.id[MAX_STRING_SIZE - 1] = '\0';
+
+            // proteção: o array items só tem espaço para MAX_RESERVATIONS_ITEMS itens
+            if (items_count == 0 || items_count > MAX_RESERVATIONS_ITEMS) {
+                datacenter_printf("Client %u: invalid items_count.\n", client_id);
+                break;
+            }
+            reservation.items_count = items_count;
+
+            // 2) Ler os itens, um a um (cada um: vm_type_id | amount | server_id)
+            int read_ok = 1;
+            for (size_t i = 0; i < items_count; i++) {
+                ReservationItem *item = &reservation.items[i];
+
+                if (read_all(req_fd, item->vm_type_id, MAX_STRING_SIZE) != 1 ||
+                    read_all(req_fd, &item->amount, sizeof(size_t)) != 1 ||
+                    read_all(req_fd, &item->server_id, sizeof(size_t)) != 1) {
+                    read_ok = 0;
+                    break;          // este break só sai do FOR
+                }
+                item->vm_type_id[MAX_STRING_SIZE - 1] = '\0';
+            }
+
+            if (!read_ok) {
+                datacenter_printf("Client %u: failed to read reserve items.\n", client_id);
+                break;              // este break sai do ciclo da sessão
+            }
+
+            // ACRESCENTADO: antes de reservar, marcamos a reserva com o id deste cliente
+            reservation.client_id = (int) client_id;
+
+            // 3) Executar o comando (funções da parte 1, que não mexemos)
+            char result = 0;
+            if (has_reservation) {
+                datacenter_printf("Client %u: only one reservation per session.\n", client_id);
+                result = 1;
+            } else if (datacenter_reserve(dc, &reservation) != 0) {
+                result = 1;
+            } else {
+                has_reservation = 1;
+                datacenter_printf("Client %u: reservation %s made.\n", client_id, reservation.id);
+            }
+
+            // 4) Enviar a resposta (1 byte)
+            if (write_all(resp_fd, &result, 1) != 1) {
+                datacenter_printf("Client %u: failed to send reserve response.\n", client_id);
+                break;
+            }
+
+            continue;       // volta ao início do ciclo
+        }
+
+        // ACRESCENTADO --- comando EXE (run) ---
+        if (opcode == EXE) {
+            char reservation_id[MAX_STRING_SIZE];
+
+            // 1) Ler o id da reserva (40 bytes)
+            if (read_all(req_fd, reservation_id, MAX_STRING_SIZE) != 1) {
+                datacenter_printf("Client %u: failed to read run request.\n", client_id);
+                break;
+            }
+            reservation_id[MAX_STRING_SIZE - 1] = '\0';
+
+            // 2) Executar o comando (função da parte 1, que não mexemos)
+            char result = 0;
+            if (datacenter_execute(dc, reservation_id) != 0) {
+                result = 1;
+            } else {
+                datacenter_printf("Client %u: reservation %s running.\n", client_id, reservation_id);
+            }
+
+            // 3) Enviar a resposta (1 byte)
+            if (write_all(resp_fd, &result, 1) != 1) {
+                datacenter_printf("Client %u: failed to send run response.\n", client_id);
+                break;
+            }
+
+            continue;       // volta ao início do ciclo
+        }
+
+         // ACRESCENTADO --- comando LIST ---
+        if (opcode == LIST) {
+            // Este pedido não tem mais campos para ler: só o opcode.
+            if (send_vm_list(dc, resp_fd) != 0) {
+                datacenter_printf("Client %u: failed to send list response.\n", client_id);
+                break;
+            }
+
+            continue;       // volta ao início do ciclo
         }
 
         // Os outros comandos (define, reserve, run, list) ficam para depois.
