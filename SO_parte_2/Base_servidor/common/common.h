@@ -70,6 +70,7 @@ typedef struct Reservation {
     size_t num_vms;                                 // Number of VMs in this reservation.
     size_t running_vms;                           
     ReservationState state;                         // State of the reservation.
+    int client_id; //ACRESCENTADO: cliente que fez a reserva
 } Reservation;
 
 #endif // COMMON_H
