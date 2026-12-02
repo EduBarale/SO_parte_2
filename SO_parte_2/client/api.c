@@ -215,6 +215,59 @@ int cloudIst_disconnect(void){
 int cloudIst_define(VMType vm_type) {
     (void) vm_type;
     //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
+    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
+    if (req_fd == -1 || resp_fd == -1) {
+        fprintf(stderr, "Not connected to the server.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
+    // Formato: OP_CODE | id (40) | input_folder (1024) | exec_path (1024) | ram | disk | cpu
+    char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
+    memset(msg, 0, sizeof(msg));        // tudo a '\0' (o enunciado pede padding com '\0')
+
+    size_t off = 0;                     // posição onde vamos escrever a seguir
+
+    msg[off] = (char) DEFINE;           // DEFINE = 3, vem do api.h
+    off += 1;
+
+    strcpy(msg + off, vm_type.id);      // copia o texto; o resto dos 40 bytes fica a '\0'
+    off += MAX_STRING_SIZE;
+
+    strcpy(msg + off, vm_type.input_folder);
+    off += MAX_PATH_SIZE;
+
+    strcpy(msg + off, vm_type.exec_path);
+    off += MAX_PATH_SIZE;
+
+    memcpy(msg + off, &vm_type.required.ram, sizeof(size_t));
+    off += sizeof(size_t);
+
+    memcpy(msg + off, &vm_type.required.disk, sizeof(size_t));
+    off += sizeof(size_t);
+
+    memcpy(msg + off, &vm_type.required.cpu, sizeof(double));
+    off += sizeof(double);
+
+    // ACRESCENTADO --- Passo 2: enviar o pedido pelo pipe de pedidos ---
+    if (write_all(req_fd, msg, off) != 1) {
+        fprintf(stderr, "Failed to send define request.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) pelo pipe de respostas ---
+    char result;
+    if (read_all(resp_fd, &result, 1) != 1) {
+        fprintf(stderr, "Failed to read define response.\n");
+        return 1;
+    }
+
+    // ACRESCENTADO --- Passo 4: traduzir o result (0 = sucesso -> devolve 0; senão 1) ---
+    if (result == 0) {
+        return 0;
+    }
+    return 1;
+
     printf("Implement me pls\n");
     return 0;
 }
