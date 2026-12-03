@@ -406,7 +406,7 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 result = 1;
             } else {
                 has_reservation = 1;
-                strcpy(my_reservation_id, reservation.id);                  // ACRESCENTADO
+                strcpy(my_reservation_id, reservation.id);             // ACRESCENTADO
                 my_timeout = reservation.timeout;                           // ACRESCENTADO (Ex. 2)
                 datacenter_printf("Client %u: reservation %s made.\n", client_id, reservation.id);
             }
@@ -441,6 +441,7 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 // ACRESCENTADO (Ex. 2): arrancar o vigia do timeout (só para a reserva desta sessão)
                 if (has_reservation && strcmp(reservation_id, my_reservation_id) == 0) {
                     start_timeout_watcher(dc, reservation_id, (int) client_id, client_pid, my_timeout);
+                }
             }
 
             // 3) Enviar a resposta (1 byte)
