@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
+#include <unistd.h> 
 // ACRESCENTADO: includes para FIFOs, open(), signal() e strings
 #include <fcntl.h>
 #include <signal.h>
@@ -10,6 +10,7 @@
 
 #include "parser.h"
 #include "datacenter.h"
+#include "datacenter_utils.h"      // ACRESCENTADO: para reservation_cancel_if_pending
 #include "../common/constants.h"
 #include "../common/filesystem.h"
 
@@ -87,6 +88,7 @@ static int send_vm_list(DataCenter *dc, int resp_fd) {
 
             answer[off] = (char) vm->state;             // RESERVED, RUNNING, ...
             off += 1;
+            
         }
     }
 
@@ -103,8 +105,137 @@ static int send_vm_list(DataCenter *dc, int resp_fd) {
     return send_failed;
 }
 
+// =====================================================================
+// ACRESCENTADO --- Ex. 2: vigiar o timeout de uma reserva em execução
+// =====================================================================
+
+// Tudo o que a thread vigia precisa de saber.
+typedef struct {
+    DataCenter *dc;
+    char reservation_id[MAX_STRING_SIZE];
+    int client_id;
+    pid_t client_pid;
+    unsigned int timeout;       // em segundos
+} TimeoutInfo;
+
+// Devolve 1 se a reserva ainda existe e está a correr, 0 caso contrário.
+// (Quando a última VM acaba, a parte 1 remove a reserva da lista.)
+static int reservation_still_running(DataCenter *dc, const char *reservation_id, int client_id) {
+    int running = 0;
+
+    pthread_mutex_lock(&dc->lock);
+
+    for (size_t i = 0; i < dc->num_reservations; i++) {
+        Reservation *res = &dc->reservations[i];
+
+        if (strcmp(res->id, reservation_id) == 0 &&
+            res->client_id == client_id &&
+            res->state == RES_STATE_RUNNING) {
+            running = 1;
+        }
+    }
+
+    pthread_mutex_unlock(&dc->lock);
+    return running;
+}
+
+// Manda o sinal "sig" a todas as VMs que estão a correr nessa reserva.
+static void send_signal_to_vms(DataCenter *dc, const char *reservation_id, int client_id, int sig) {
+    pthread_mutex_lock(&dc->lock);
+
+    for (size_t i = 0; i < dc->num_reservations; i++) {
+        Reservation *res = &dc->reservations[i];
+
+        if (strcmp(res->id, reservation_id) != 0 || res->client_id != client_id) {
+            continue;
+        }
+
+        for (size_t k = 0; k < res->num_vms; k++) {
+            VM *vm = res->vms[k];
+
+            if (vm != NULL && vm->state == VM_STATE_RUNNING) {
+                // pid NEGATIVO = "manda ao grupo de processos inteiro"
+                if (kill(-vm->pid, sig) != 0) {
+                    perror("Failed to signal VM");
+                }
+            }
+        }
+    }
+
+    pthread_mutex_unlock(&dc->lock);
+}
+
+// A thread vigia: corre uma vez por cada reserva executada.
+static void *timeout_thread(void *arg) {
+    TimeoutInfo info = *(TimeoutInfo *) arg;   // copiamos para a nossa pilha...
+    free(arg);                                 // ...e libertamos o original
+
+    // 1) Esperar o timeout, vendo de segundo a segundo se a reserva já acabou
+    for (unsigned int s = 0; s < info.timeout; s++) {
+        sleep(1);
+
+        if (!reservation_still_running(info.dc, info.reservation_id, info.client_id)) {
+            return NULL;        // acabou a tempo: não há nada a fazer
+        }
+    }
+
+    // 2) O tempo esgotou-se: pedir (com educação) que as VMs terminem
+    datacenter_printf("Reservation %s timed out: sending SIGTERM.\n", info.reservation_id);
+    send_signal_to_vms(info.dc, info.reservation_id, info.client_id, SIGTERM);
+
+    // 3) Dar 2 segundos para terminarem
+    sleep(2);
+
+    // 4) Se ainda estiverem a correr, matar à força
+    if (reservation_still_running(info.dc, info.reservation_id, info.client_id)) {
+        datacenter_printf("Reservation %s still running: sending SIGKILL.\n", info.reservation_id);
+        send_signal_to_vms(info.dc, info.reservation_id, info.client_id, SIGKILL);
+    }
+
+    // 5) Avisar o cliente
+    kill(info.client_pid, SIGUSR1);
+
+    return NULL;
+}
+
+// Lança a thread vigia para uma reserva que acabou de começar a correr.
+static void start_timeout_watcher(DataCenter *dc, const char *reservation_id,
+                                  int client_id, pid_t client_pid, unsigned int timeout) {
+    // Assumimos que timeout 0 = "sem limite" (o enunciado não o diz: confirmar!)
+    if (timeout == 0) {
+        return;
+    }
+
+    TimeoutInfo *info = malloc(sizeof(TimeoutInfo));
+    if (info == NULL) {
+        return;
+    }
+
+    info->dc = dc;
+    strcpy(info->reservation_id, reservation_id);
+    info->client_id = client_id;
+    info->client_pid = client_pid;
+    info->timeout = timeout;
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, timeout_thread, info) != 0) {
+        free(info);
+        return;
+    }
+
+    pthread_detach(tid);        // ninguém vai fazer join a esta thread
+}
+
+typedef struct {
+    char req_path[MAX_PIPE_PATH_LENGTH];
+    char resp_path[MAX_PIPE_PATH_LENGTH];
+    unsigned int client_id;
+    pid_t client_pid;           // ACRESCENTADO (Ex. 2)
+} SessionRequest;
+
 // ACRESCENTADO: atende UM cliente do princípio ao fim (connect -> pedidos -> disconnect)
-static void handle_session(DataCenter *dc, const char *req_path, const char *resp_path, unsigned int client_id) {
+// ANTIGO NOSSO: static void handle_session(DataCenter *dc, const char *req_path, const char *resp_path, unsigned int client_id) {
+static void handle_session(DataCenter *dc, const char *req_path, const char *resp_path, unsigned int client_id, pid_t client_pid) {
 
     // 1) Abrir os pipes do cliente. ORDEM IGUAL À DO CLIENTE:
     //    o cliente abre resp (leitura) e depois req (escrita),
@@ -153,10 +284,15 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
 
     int has_reservation = 0; 
 
+    // ACRESCENTADO: id da reserva desta sessão (para a cancelar se o cliente sair)
+    char my_reservation_id[MAX_STRING_SIZE] = {0};
+    // ACRESCENTADO (Ex. 2): timeout da reserva desta sessão
+    unsigned int my_timeout = 0;
+
     // 3) Ciclo da sessão: ler o opcode de cada pedido
     while (1) {
         char opcode;
-        int r = read_all(req_fd, &opcode, 1);
+        int r = read_all(req_fd, &opcode, 1);                                                              // já existia
 
         // r == 0 -> o cliente fechou o pipe (EOF); r == -1 -> erro
         if (r != 1) {
@@ -241,15 +377,25 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                     break;          // este break só sai do FOR
                 }
                 item->vm_type_id[MAX_STRING_SIZE - 1] = '\0';
-            }
+            } 
 
             if (!read_ok) {
                 datacenter_printf("Client %u: failed to read reserve items.\n", client_id);
                 break;              // este break sai do ciclo da sessão
             }
 
+            // ACRESCENTADO (Ex. 2): o timeout vem no FIM da mensagem, depois de todos os itens
+            if (read_all(req_fd, &reservation.timeout, sizeof(unsigned int)) != 1) {
+                datacenter_printf("Client %u: failed to read reserve timeout.\n", client_id);
+                break;
+            }
+
             // ACRESCENTADO: antes de reservar, marcamos a reserva com o id deste cliente
-            reservation.client_id = (int) client_id;
+            reservation.client_id = (int) client_id;                     // já existia
+            reservation.client_pid = client_pid;                         // ACRESCENTADO (Ex. 2)
+
+            // ACRESCENTADO: só para teste (pode apagar-se depois)
+            datacenter_printf("Client %u: reserve %s timeout=%u s\n", client_id, reservation.id, reservation.timeout);
 
             // 3) Executar o comando (funções da parte 1, que não mexemos)
             char result = 0;
@@ -260,6 +406,8 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 result = 1;
             } else {
                 has_reservation = 1;
+                strcpy(my_reservation_id, reservation.id);                  // ACRESCENTADO
+                my_timeout = reservation.timeout;                           // ACRESCENTADO (Ex. 2)
                 datacenter_printf("Client %u: reservation %s made.\n", client_id, reservation.id);
             }
 
@@ -289,6 +437,10 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 result = 1;
             } else {
                 datacenter_printf("Client %u: reservation %s running.\n", client_id, reservation_id);
+
+                // ACRESCENTADO (Ex. 2): arrancar o vigia do timeout (só para a reserva desta sessão)
+                if (has_reservation && strcmp(reservation_id, my_reservation_id) == 0) {
+                    start_timeout_watcher(dc, reservation_id, (int) client_id, client_pid, my_timeout);
             }
 
             // 3) Enviar a resposta (1 byte)
@@ -318,8 +470,95 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
     }
 
     // 4) Fechar os nossos lados dos pipes (o cliente apaga os ficheiros FIFO)
+    // ACRESCENTADO: limpeza da reserva ao sair (disconnect OU cliente que crashou)
+    if (has_reservation) {
+        if (reservation_cancel_if_pending(dc, my_reservation_id, (int) client_id)) {
+            datacenter_printf("Client %u: pending reservation %s cancelled.\n", client_id, my_reservation_id);
+        }
+    }
+
     close(req_fd);
     close(resp_fd);
+}
+
+// =====================================================================
+// ACRESCENTADO --- Etapa 1.2: buffer produtor-consumidor + trabalhadoras
+// =====================================================================
+
+// Quantos pedidos de sessão cabem no buffer (valor escolhido por nós).
+#define SESSION_BUFFER_SIZE 10
+
+// O buffer (o "tabuleiro"): um array usado em círculo.
+typedef struct {
+    SessionRequest items[SESSION_BUFFER_SIZE];
+    size_t in;          // posição onde a anfitriã vai pôr o próximo pedido
+    size_t out;         // posição de onde uma trabalhadora vai tirar o próximo
+    size_t count;       // quantos pedidos estão no buffer agora
+    pthread_mutex_t lock;
+    pthread_cond_t not_full;    // "já há espaço"
+    pthread_cond_t not_empty;   // "já há um pedido"
+} SessionBuffer;
+
+// Um único buffer para o servidor inteiro. Os mutex e as condições
+// ficam prontos a usar com estes valores iniciais.
+static SessionBuffer session_buffer = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .not_full = PTHREAD_COND_INITIALIZER,
+    .not_empty = PTHREAD_COND_INITIALIZER
+};
+
+// Chamada pela ANFITRIÃ: põe um pedido no buffer (espera se estiver cheio).
+static void buffer_push(const SessionRequest *request) {
+    pthread_mutex_lock(&session_buffer.lock);
+
+    // Enquanto estiver cheio, esperamos. (O wait larga o mutex enquanto dorme.)
+    while (session_buffer.count == SESSION_BUFFER_SIZE) {
+        pthread_cond_wait(&session_buffer.not_full, &session_buffer.lock);
+    }
+
+    session_buffer.items[session_buffer.in] = *request;
+    session_buffer.in = (session_buffer.in + 1) % SESSION_BUFFER_SIZE;
+    session_buffer.count++;
+
+    // Acorda UMA trabalhadora que estivesse à espera de pedidos.
+    pthread_cond_signal(&session_buffer.not_empty);
+
+    pthread_mutex_unlock(&session_buffer.lock);
+}
+
+// Chamada pelas TRABALHADORAS: tira um pedido do buffer (espera se estiver vazio).
+static void buffer_pop(SessionRequest *request) {
+    pthread_mutex_lock(&session_buffer.lock);
+
+    // Enquanto estiver vazio, esperamos.
+    while (session_buffer.count == 0) {
+        pthread_cond_wait(&session_buffer.not_empty, &session_buffer.lock);
+    }
+
+    *request = session_buffer.items[session_buffer.out];
+    session_buffer.out = (session_buffer.out + 1) % SESSION_BUFFER_SIZE;
+    session_buffer.count--;
+
+    // Acorda a anfitriã, se estivesse à espera de espaço.
+    pthread_cond_signal(&session_buffer.not_full);
+
+    pthread_mutex_unlock(&session_buffer.lock);
+}
+
+// O que cada trabalhadora faz: tirar um pedido, atender o cliente, repetir.
+static void *worker_thread(void *arg) {
+    DataCenter *dc = (DataCenter *) arg;
+
+    while (1) {
+        SessionRequest request;
+        buffer_pop(&request);       // bloqueia aqui até haver um pedido
+
+        // handle_session é a função que já escrevemos: só volta quando o cliente sai
+        // ANTIGO: handle_session(dc, request.req_path, request.resp_path, request.client_id);
+        handle_session(dc, request.req_path, request.resp_path, request.client_id, request.client_pid);
+    }
+
+    return NULL;
 }
 
 int main(int argc, char **argv){
@@ -401,6 +640,21 @@ int main(int argc, char **argv){
         goto cleanup;
     }
 
+        // ACRESCENTADO: criar as max_clients threads trabalhadoras (Etapa 1.2)
+    for (size_t i = 0; i < max_clients; i++) {
+        pthread_t tid;
+
+        if (pthread_create(&tid, NULL, worker_thread, &dc) != 0) {
+            fprintf(stderr, "Failed to create worker thread.\n");
+            close(register_fd);
+            unlink(register_fifo_path);
+            goto cleanup;
+        }
+
+        // Ninguém vai esperar por esta thread (corre até o servidor acabar).
+        pthread_detach(tid);
+    }
+
     datacenter_printf("Server ready. Waiting for clients on %s\n", register_fifo_path);
 
     // ACRESCENTADO: ciclo da tarefa anfitriã (Etapa 1.1: atende um cliente de cada vez)
@@ -427,12 +681,27 @@ int main(int argc, char **argv){
             fprintf(stderr, "Failed to read connect request.\n");
             break;
         }
+        // ACRESCENTADO (Ex. 2): o PID do cliente vem a seguir ao client_id
+        pid_t client_pid;
+        if (read_all(register_fd, &client_pid, sizeof(pid_t)) != 1) {
+            fprintf(stderr, "Failed to read client pid.\n");
+            break;
+        }
 
         // garantir que as strings terminam em '\0'
         req_path[MAX_PIPE_PATH_LENGTH - 1] = '\0';
         resp_path[MAX_PIPE_PATH_LENGTH - 1] = '\0';
 
-        handle_session(&dc, req_path, resp_path, client_id);
+        // ANTIGO: handle_session(&dc, req_path, resp_path, client_id);
+
+        // ACRESCENTADO: em vez de atender, a anfitriã põe o pedido no buffer
+        SessionRequest request;
+        memset(&request, 0, sizeof(request));
+        strcpy(request.req_path, req_path);
+        strcpy(request.resp_path, resp_path);
+        request.client_id = client_id;
+        request.client_pid = client_pid;        // ACRESCENTADO (Ex. 2)
+        buffer_push(&request);      // se o buffer estiver cheio, a anfitriã espera aqui
     }
 
     // ACRESCENTADO: só chegamos aqui se houve um erro grave
