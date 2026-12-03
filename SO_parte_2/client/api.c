@@ -63,7 +63,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     //enunciado tá falando que os  fifos tem q ter o máximo de 40 chars contando o \0
     if(strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH){
-        fprintf(stderr, "The pipe name is too long. \n");
+        fprintf(stderr, "The pipe name is too long.\n");
         return 1; 
     }
 
@@ -185,7 +185,7 @@ int cloudIst_disconnect(void){
     // 3- apagar os dois ficheiros fifo com o unlink 
 
     if (req_fd == -1 || resp_fd == -1){ // para o caso de não ter conectado ainda
-        fprintf(stderr, "It's not connected with the server");
+        fprintf(stderr, "It's not connected with the server.\n");
         return 1; 
     }
 
@@ -193,8 +193,9 @@ int cloudIst_disconnect(void){
     char opcode = (char) DISCONNECT; // o valor tá lá no api.h 
     int failed = 0;
 
+    // serve para avisar o servidor que foi feito o pedido para desconectar e não foi por erro
     if (write_all(req_fd, &opcode, 1) != 1) {
-        fprintf(stderr, "Fail to disconnect");
+        fprintf(stderr, "Fail to disconnect.\n");
         failed = 1; 
     }
 
@@ -222,7 +223,7 @@ int cloudIst_define(VMType vm_type) {
     //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
     // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
-        fprintf(stderr, "Not connected to the server.\n");
+        fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
@@ -282,7 +283,7 @@ int cloudIst_reserve(Reservation reservation) {
     //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
     // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
-        fprintf(stderr, "Not connected to the server.\n");
+        fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
@@ -357,7 +358,7 @@ int cloudIst_run(char *reservation_id) {
 
     // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
-        fprintf(stderr, "Not connected to the server.\n");
+        fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
@@ -397,7 +398,7 @@ int cloudIst_list_vms() {
 
     // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
-        fprintf(stderr, "Not connected to the server.\n");
+        fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
