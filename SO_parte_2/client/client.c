@@ -10,6 +10,17 @@
 #include <signal.h>
 #include <errno.h>
 
+/// ACRESCENTADO (Ex. 2): 0 = tudo normal; 1 = o servidor avisou-nos do timeout.
+// "volatile" -> pode mudar a qualquer momento (é o handler que a muda)
+// "sig_atomic_t" -> é um inteiro que se pode escrever de forma segura num handler
+static volatile sig_atomic_t timeout_received = 0;
+
+// ACRESCENTADO (Ex. 2): corre sozinha quando chega o SIGUSR1. Só liga a flag.
+static void handle_sigusr1(int sig) {
+    (void) sig;
+    timeout_received = 1;
+}
+
 void run_commands(int);
 
 int main(int argc, char **argv){
@@ -46,14 +57,28 @@ int main(int argc, char **argv){
         return 1;
     }
     client_id = (unsigned int) parsed_long;
+
+    // ACRESCENTADO (Ex. 2): dizer ao sistema "quando chegar SIGUSR1, corre handle_sigusr1"
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));  //campos todos em 0
+    sa.sa_handler = handle_sigusr1;         //chamada da função
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;        // SEM SA_RESTART: o read/sleep bloqueado é interrompido pelo sinal
+    sigaction(SIGUSR1, &sa, NULL);
     
     if (cloudIst_connect(req_pipe_path, resp_pipe_path, register_pipe_path, client_id)) {
         return 1;
     }
 
-    run_commands(input_fd);
+    run_commands(input_fd);                         // já existia
 
-    int ret = 0;
+    int ret = 0;                                    // já existia
+
+    // ACRESCENTADO (Ex. 2): se o servidor nos avisou do timeout, escrevemos o erro
+    if (timeout_received) {
+        fprintf(stderr, "Error: the reservation exceeded its timeout and was terminated by the server.\n");
+        ret = 1;
+    }
 
     if (cloudIst_disconnect() != 0)
         ret = 1;
@@ -74,6 +99,11 @@ void run_commands(int fd) {
         }
 
     while (1) {
+        // ACRESCENTADO (Ex. 2): o servidor avisou-nos do timeout: deixamos de ler comandos
+        if (timeout_received) {
+            break;
+        }
+
         if (fd == STDIN_FILENO) {
             printf("> ");
             fflush(stdout);
