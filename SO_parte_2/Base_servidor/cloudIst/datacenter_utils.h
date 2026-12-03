@@ -78,6 +78,22 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
  * @return 0 on success.
  * @return 1 on error.
  */
+
+ /**
+ * ACRESCENTADO
+ * Cancela a reserva de um cliente se ainda estiver PENDING (nunca foi executada):
+ * devolve os recursos aos servidores, apaga as VMs e remove a reserva da lista.
+ * Se a reserva já está a correr (RUNNING), ou não existe, não faz nada.
+ *
+ * @param dc Pointer to the Data Center.
+ * @param reservation_id Id da reserva.
+ * @param client_id Cliente que deve ser dono da reserva.
+ *
+ * @return 1 se a reserva foi cancelada.
+ * @return 0 caso contrário.
+ */
+int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, int client_id);
+
 int vm_prepare_directory(const char *reservation_id, VM *vm, char *vm_dir, size_t size);
 
 /**
