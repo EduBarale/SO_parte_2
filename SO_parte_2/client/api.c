@@ -85,9 +85,9 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     strcpy(saved_req_path, req_pipe_path); //só pra salvar os nomes
     strcpy(saved_resp_path, resp_pipe_path);
 
+    // ANTIGO: char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)];
+    char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)+ sizeof(pid_t)];      // ACRESCENTADO (Ex. 2): espaço para o PID    memset(msg, 0, sizeof(msg));         // tudo a '\0' pq enunciado pede
     // no enunciado tá isso: (char) OP_CODE=1 | (char[40]) nome do pipe do cliente (para pedidos) | (char[40]) nome do pipe do cliente (para respostas) | unsigned int client_id
-    char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)];
-    memset(msg, 0, sizeof(msg));         // tudo a '\0' pq enunciado pede
 
     size_t off = 0;
     msg[off] = (char) CONNECT;           // CONNECT = 1, isso eu peguei do api.h
@@ -101,6 +101,11 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     memcpy(msg + off, &client_id, sizeof(unsigned int));
     off += sizeof(unsigned int);
+
+    // ACRESCENTADO (Ex. 2): o nosso PID, para o servidor nos poder enviar o SIGUSR1
+    pid_t my_pid = getpid();
+    memcpy(msg + off, &my_pid, sizeof(pid_t));
+    off += sizeof(pid_t);
 
     int server_fd = open(server_pipe_path, O_WRONLY);
     if (server_fd == -1) {
@@ -289,8 +294,11 @@ int cloudIst_reserve(Reservation reservation) {
 
     // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
     // O buffer tem o tamanho MÁXIMO possível (32 itens). Só enviamos a parte usada (off).
+    // ANTIGO: char msg[1 + MAX_STRING_SIZE + sizeof(size_t)
+    // ANTIGO:          + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
     char msg[1 + MAX_STRING_SIZE + sizeof(size_t)
-             + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+             + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))
+             + sizeof(unsigned int)];       // ACRESCENTADO (Ex. 2): espaço para o timeout
     memset(msg, 0, sizeof(msg));
 
     size_t off = 0;
@@ -315,6 +323,10 @@ int cloudIst_reserve(Reservation reservation) {
         memcpy(msg + off, &reservation.items[i].server_id, sizeof(size_t));
         off += sizeof(size_t);
     }
+
+    // ACRESCENTADO (Ex. 2): o timeout vai no FIM da mensagem
+    memcpy(msg + off, &reservation.timeout, sizeof(unsigned int));
+    off += sizeof(unsigned int);
 
     // ACRESCENTADO --- Passo 2: enviar o pedido (só os `off` bytes usados) ---
     if (write_all(req_fd, msg, off) != 1) {
