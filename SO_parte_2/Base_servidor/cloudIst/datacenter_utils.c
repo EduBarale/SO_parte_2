@@ -187,7 +187,7 @@ int reservation_try_apply(DataCenter *dc, Reservation *reservation) {
 
 	if (dc->num_reservations >= MAX_RESERVATIONS) {
 		pthread_mutex_unlock(&dc->lock);
-		return 2;
+		return 2; //aqui era 1, não dois
 	}
 
 	for(size_t i = 0; i < dc->num_servers; i++) {
@@ -404,6 +404,10 @@ static long vm_cpu_limit(DataCenter *dc, VMType *type) {
 }
 
 void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
+	// ACRESCENTADO (Ex. 2): este processo passa a ser líder de um grupo novo.
+	// Assim conseguimos mandar um sinal ao cpulimit E ao programa com um só kill(-pid, ...).
+	setpgid(0, 0);
+	
 	// RAM
 	struct rlimit mem_limit;
 	rlim_t ram_bytes = (rlim_t)vm->type->required.ram * 1024 * 1024 * 1024;
@@ -519,4 +523,66 @@ const char *res_state_to_string(ReservationState state) {
 			case RES_STATE_FINISHED: return "FINISHED";
 			default:                 return "UNKNOWN";
     }
+}
+
+// ACRESCENTADO: cancela uma reserva PENDING de um cliente (ver .h)
+int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, int client_id) {
+	pthread_mutex_lock(&dc->lock);
+
+	// Passo 1: procurar a reserva pelo id.
+	// Se não a encontrarmos, idx fica igual a num_reservations.
+	size_t idx = dc->num_reservations;
+	for (size_t i = 0; i < dc->num_reservations; i++) {
+		if (strcmp(dc->reservations[i].id, reservation_id) == 0) {
+			idx = i;
+			break;
+		}
+	}
+
+	if (idx == dc->num_reservations) {      // não existe (por exemplo, já acabou)
+		pthread_mutex_unlock(&dc->lock);
+		return 0;
+	}
+
+	Reservation *reservation = &dc->reservations[idx];
+
+	// Passo 2: só cancelamos se for deste cliente E ainda estiver PENDING
+	if (reservation->client_id != client_id || reservation->state != RES_STATE_PENDING) {
+		pthread_mutex_unlock(&dc->lock);
+		return 0;
+	}
+
+	// Passo 3: desfazer cada VM (é o inverso do que o reservation_apply fez)
+	for (size_t k = 0; k < reservation->num_vms; k++) {
+		VM *vm = reservation->vms[k];
+		if (vm == NULL)
+			continue;
+
+		Server *server = vm->server;
+
+		// devolver os recursos ao servidor
+		resources_add(&server->available, vm->type->required);
+
+		// tirar a VM da lista de VMs do servidor
+		for (size_t j = 0; j < server->num_hosted_vms; j++) {
+			if (server->hosted_vms[j] == vm) {
+				memmove(&server->hosted_vms[j],
+				        &server->hosted_vms[j + 1],
+				        (server->num_hosted_vms - j - 1) * sizeof(VM *));
+				server->num_hosted_vms--;
+				break;
+			}
+		}
+
+		free(vm);
+	}
+
+	// Passo 4: tirar a reserva da lista do datacenter (puxa as seguintes uma posição)
+	memmove(&dc->reservations[idx],
+	        &dc->reservations[idx + 1],
+	        (dc->num_reservations - idx - 1) * sizeof(Reservation));
+	dc->num_reservations--;
+
+	pthread_mutex_unlock(&dc->lock);
+	return 1;
 }
