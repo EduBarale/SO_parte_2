@@ -71,6 +71,8 @@ typedef struct Reservation {
     size_t running_vms;                           
     ReservationState state;                         // State of the reservation.
     int client_id; //ACRESCENTADO: cliente que fez a reserva
+    unsigned int timeout;                           // ACRESCENTADO (Ex. 2): duração máxima, em segundos
+    pid_t client_pid;                               // ACRESCENTADO (Ex. 2): PID do cliente dono da reserva         // ACRESCENTADO (Ex. 2)
 } Reservation;
 
 #endif // COMMON_H
