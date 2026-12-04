@@ -121,4 +121,10 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id);
  */
 void datacenter_wait(unsigned int delay_ms);
 
+
+int datacenter_setup_servers(DataCenter *dc,
+                             size_t num_servers,
+                             Resources *resources,
+                             size_t local_cores);
+
 #endif // DATACENTER__H

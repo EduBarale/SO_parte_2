@@ -546,3 +546,37 @@ void datacenter_wait(unsigned int delay_ms){
   struct timespec delay = (struct timespec){delay_ms / 1000, (delay_ms % 1000) * 1000000};
   nanosleep(&delay, NULL);
 }
+
+
+int datacenter_setup_servers(DataCenter *dc,
+                             size_t num_servers,
+                             Resources *resources,
+                             size_t local_cores)
+{
+    if (num_servers == 0 ||
+        resources->ram == 0 ||
+        resources->disk == 0 ||
+        resources->cpu <= 0.0) {
+        fprintf(stderr, "Invalid configuration values.\n");
+        return 1;
+    }
+
+    dc->servers = malloc(num_servers * sizeof(Server));
+
+    if (dc->servers == NULL) {
+        fprintf(stderr, "Failed to allocate memory for servers.\n");
+        return 1;
+    }
+
+    for (size_t i = 0; i < num_servers; i++) {
+        dc->servers[i].id = i + 1;
+        dc->servers[i].total = *resources;
+        dc->servers[i].available = *resources;
+        dc->servers[i].num_hosted_vms = 0;
+    }
+
+    dc->num_servers = num_servers;
+    dc->local_cores = local_cores;
+
+    return 0;
+}
