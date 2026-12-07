@@ -70,6 +70,9 @@ int main(int argc, char **argv){
         return 1;
     }
 
+    // ACRESCENTADO (guião, teste 3): mostrar o PID para podermos enviar o sinal
+    fprintf(stderr, "C [%u] Ligação estabelecida: PID=%ld\n", client_id, (long) getpid());
+
     run_commands(input_fd);                         // já existia
 
     int ret = 0;                                    // já existia
