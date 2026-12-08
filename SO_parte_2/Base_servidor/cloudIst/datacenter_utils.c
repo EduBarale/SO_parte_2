@@ -155,7 +155,7 @@ static int reservation_apply(DataCenter *dc, Reservation *reservation){
 			new_vm->type = item->vm_type;
 			new_vm->server = server;
 			new_vm->state = VM_STATE_RESERVED;
-			new_vm->client_id = reservation->client_id;     // ACRESCENTADO: a VM fica a saber de quem é
+			new_vm->client_id = reservation->client_id;     // a VM fica a saber de quem é pelo id
 
 			resources_sub(&server->available, item->vm_type->required);
 
@@ -404,8 +404,7 @@ static long vm_cpu_limit(DataCenter *dc, VMType *type) {
 }
 
 void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
-	// ACRESCENTADO (Ex. 2): este processo passa a ser líder de um grupo novo.
-	// Assim conseguimos mandar um sinal ao cpulimit E ao programa com um só kill(-pid, ...).
+	// manda um sinal ao cpulimit e ao programa com um o kill(-pid, ...).
 	setpgid(0, 0);
 	
 	// RAM
@@ -525,12 +524,11 @@ const char *res_state_to_string(ReservationState state) {
     }
 }
 
-// ACRESCENTADO: cancela uma reserva PENDING de um cliente (ver .h)
+// vai cancelar uma reserva PENDING de um cliente
 int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, int client_id) {
 	pthread_mutex_lock(&dc->lock);
 
-	// Passo 1: procurar a reserva pelo id.
-	// Se não a encontrarmos, idx fica igual a num_reservations.
+	// procurar a reserva pelo id.
 	size_t idx = dc->num_reservations;
 	for (size_t i = 0; i < dc->num_reservations; i++) {
 		if (strcmp(dc->reservations[i].id, reservation_id) == 0) {
@@ -539,20 +537,20 @@ int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, in
 		}
 	}
 
-	if (idx == dc->num_reservations) {      // não existe (por exemplo, já acabou)
+	if (idx == dc->num_reservations) {      // caso não tenha 
 		pthread_mutex_unlock(&dc->lock);
 		return 0;
 	}
 
 	Reservation *reservation = &dc->reservations[idx];
 
-	// Passo 2: só cancelamos se for deste cliente E ainda estiver PENDING
+	// só cancela se for deste cliente E ainda estiver PENDING
 	if (reservation->client_id != client_id || reservation->state != RES_STATE_PENDING) {
 		pthread_mutex_unlock(&dc->lock);
 		return 0;
 	}
 
-	// Passo 3: desfazer cada VM (é o inverso do que o reservation_apply fez)
+	// desfaz cada VM
 	for (size_t k = 0; k < reservation->num_vms; k++) {
 		VM *vm = reservation->vms[k];
 		if (vm == NULL)
@@ -560,10 +558,10 @@ int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, in
 
 		Server *server = vm->server;
 
-		// devolver os recursos ao servidor
+		// devolve os recursos ao servidor
 		resources_add(&server->available, vm->type->required);
 
-		// tirar a VM da lista de VMs do servidor
+		// tira a VM da lista de VMs do servidor
 		for (size_t j = 0; j < server->num_hosted_vms; j++) {
 			if (server->hosted_vms[j] == vm) {
 				memmove(&server->hosted_vms[j],
@@ -577,7 +575,7 @@ int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, in
 		free(vm);
 	}
 
-	// Passo 4: tirar a reserva da lista do datacenter (puxa as seguintes uma posição)
+	// tira a reserva da lista do datacenter
 	memmove(&dc->reservations[idx],
 	        &dc->reservations[idx + 1],
 	        (dc->num_reservations - idx - 1) * sizeof(Reservation));
