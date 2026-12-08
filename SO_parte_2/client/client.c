@@ -10,12 +10,12 @@
 #include <signal.h>
 #include <errno.h>
 
-/// ACRESCENTADO (Ex. 2): 0 = tudo normal; 1 = o servidor avisou-nos do timeout.
+/// 0 = tudo normal; 1 = o servidor avisou-nos do timeout.
 // "volatile" -> pode mudar a qualquer momento (é o handler que a muda)
 // "sig_atomic_t" -> é um inteiro que se pode escrever de forma segura num handler
 static volatile sig_atomic_t timeout_received = 0;
 
-// ACRESCENTADO (Ex. 2): corre sozinha quando chega o SIGUSR1. Só liga a flag.
+// corre sozinha quando chega o SIGUSR1. Só liga a flag.
 static void handle_sigusr1(int sig) {
     (void) sig;
     timeout_received = 1;
@@ -58,7 +58,7 @@ int main(int argc, char **argv){
     }
     client_id = (unsigned int) parsed_long;
 
-    // ACRESCENTADO (Ex. 2): dizer ao sistema "quando chegar SIGUSR1, corre handle_sigusr1"
+    // diz ao sistema "quando chegar SIGUSR1, corre handle_sigusr1"
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));  //campos todos em 0
     sa.sa_handler = handle_sigusr1;         //chamada da função
@@ -70,14 +70,14 @@ int main(int argc, char **argv){
         return 1;
     }
 
-    // ACRESCENTADO (guião, teste 3): mostrar o PID para podermos enviar o sinal
+    // mostra o PID para podermos enviar o sinal
     fprintf(stderr, "C [%u] Ligação estabelecida: PID=%ld\n", client_id, (long) getpid());
 
-    run_commands(input_fd);                         // já existia
+    run_commands(input_fd);                         
 
-    int ret = 0;                                    // já existia
+    int ret = 0;                                    
 
-    // ACRESCENTADO (Ex. 2): se o servidor nos avisou do timeout, escrevemos o erro
+    // se o servidor nos avisa do timeout, escreve o erro
     if (timeout_received) {
         fprintf(stderr, "Error: the reservation exceeded its timeout and was terminated by the server.\n");
         ret = 1;
@@ -102,7 +102,7 @@ void run_commands(int fd) {
         }
 
     while (1) {
-        // ACRESCENTADO (Ex. 2): o servidor avisou-nos do timeout: deixamos de ler comandos
+        //  assim q servidor avisa do timeout, para de ler comandos
         if (timeout_received) {
             break;
         }
