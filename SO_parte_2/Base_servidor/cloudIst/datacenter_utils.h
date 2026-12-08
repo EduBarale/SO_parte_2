@@ -80,10 +80,9 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
  */
 
  /**
- * ACRESCENTADO
- * Cancela a reserva de um cliente se ainda estiver PENDING (nunca foi executada):
+ * Cancela a reserva de um cliente se ainda estiver PENDING,
  * devolve os recursos aos servidores, apaga as VMs e remove a reserva da lista.
- * Se a reserva já está a correr (RUNNING), ou não existe, não faz nada.
+ * Se a reserva já está no RUNNING, ou se não existe, não faz nada.
  *
  * @param dc Pointer to the Data Center.
  * @param reservation_id Id da reserva.
