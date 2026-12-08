@@ -52,26 +52,22 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
 }
 
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
-    
     (void) req_pipe_path;
     (void) resp_pipe_path;
     (void) server_pipe_path;
     (void) client_id;
 
-    //TODO: create pipes and connect to the server through the server_pipe_path
-    printf("Connect: Implement me pls\n");
-
-    //enunciado tá falando que os  fifos tem q ter o máximo de 40 chars contando o \0
+    //os  fifos tem q ter o máximo de 40 chars contando o \0
     if(strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH){
         fprintf(stderr, "The pipe name is too long.\n");
         return 1; 
     }
 
-    //se já tiver um a gnt tem largar
+    //se já tiver um fifo, liberamos ele
     unlink(req_pipe_path);
     unlink(resp_pipe_path);
 
-    //pedi pro chat mostrar como q faz esse mkfifo 
+    //criação do fifo 
     if (mkfifo(req_pipe_path, 0666) != 0){
         perror("Failed to create request pipe");
         return 1; 
@@ -82,24 +78,23 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         return 1; 
     }
 
-    strcpy(saved_req_path, req_pipe_path); //só pra salvar os nomes
-    strcpy(saved_resp_path, resp_pipe_path);
+    strcpy(saved_req_path, req_pipe_path); //salva o nome do fifo de requerimento
+    strcpy(saved_resp_path, resp_pipe_path); // salva o nome do fifo de resposta
 
-    // ANTIGO: char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)];
-    char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)+ sizeof(pid_t)];      // ACRESCENTADO (Ex. 2): espaço para o PID    memset(msg, 0, sizeof(msg));         // tudo a '\0' pq enunciado pede
-    // no enunciado tá isso: (char) OP_CODE=1 | (char[40]) nome do pipe do cliente (para pedidos) | (char[40]) nome do pipe do cliente (para respostas) | unsigned int client_id
-
+    char msg[1 + MAX_PIPE_PATH_LENGTH + MAX_PIPE_PATH_LENGTH + sizeof(unsigned int)+ sizeof(pid_t)];      // acrescentamos espaço para o PID    
+    memset(msg, 0, sizeof(msg));         
+    
     size_t off = 0;
-    msg[off] = (char) CONNECT;           // CONNECT = 1, isso eu peguei do api.h
+    msg[off] = (char) CONNECT;           // CONNECT = 1, que está no api.h
     off += 1;
 
-    strcpy(msg + off, req_pipe_path);    // copia o nome; o resto dos 40 bytes fica com o '\0'
+    strcpy(msg + off, req_pipe_path);    // copia o nome do pipe do cliente pros pedidos
     off += MAX_PIPE_PATH_LENGTH;
 
-    strcpy(msg + off, resp_pipe_path);
+    strcpy(msg + off, resp_pipe_path); // copia o nome do pipe do cliente pras respostas
     off += MAX_PIPE_PATH_LENGTH;
 
-    memcpy(msg + off, &client_id, sizeof(unsigned int));
+    memcpy(msg + off, &client_id, sizeof(unsigned int)); // é o unsigned int client_id
     off += sizeof(unsigned int);
 
     // ACRESCENTADO (Ex. 2): o nosso PID, para o servidor nos poder enviar o SIGUSR1
@@ -178,19 +173,13 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
 
 int cloudIst_disconnect(void){
-    //TODO close pipes
-    // acho q eh mais fácil botar aq o q tem q fazer de qualquer maneira 
-    // 1- avisar de que vamos embora com o opcode 2 para o servidor
-    // 2- fechar os dois pipes com close
-    // 3- apagar os dois ficheiros fifo com o unlink 
-
-    if (req_fd == -1 || resp_fd == -1){ // para o caso de não ter conectado ainda
+    if (req_fd == -1 || resp_fd == -1){ 
         fprintf(stderr, "It's not connected with the server.\n");
         return 1; 
     }
 
-    //passo um:
-    char opcode = (char) DISCONNECT; // o valor tá lá no api.h 
+    //avisar o servidor de que o usuário embora com o opcode 2
+    char opcode = (char) DISCONNECT; // o valor tá no api.h 
     int failed = 0;
 
     // serve para avisar o servidor que foi feito o pedido para desconectar e não foi por erro
@@ -199,13 +188,13 @@ int cloudIst_disconnect(void){
         failed = 1; 
     }
 
-    // passo 2
+    // fechamento dos pipes
     close(req_fd);
     close(resp_fd);
     req_fd = -1;
     resp_fd = -1; 
 
-    // passo 3 
+    // apagar os dois ficheiros fifo com o unlink
     unlink(saved_req_path);
     unlink(saved_resp_path);
 
@@ -220,91 +209,84 @@ int cloudIst_disconnect(void){
 
 int cloudIst_define(VMType vm_type) {
     (void) vm_type;
-    //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
-    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
         fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
+    // montagem da mensagem de pedido
     // Formato: OP_CODE | id (40) | input_folder (1024) | exec_path (1024) | ram | disk | cpu
     char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
-    memset(msg, 0, sizeof(msg));        // tudo a '\0' (o enunciado pede padding com '\0')
+    memset(msg, 0, sizeof(msg));        
 
-    size_t off = 0;                     // posição onde vamos escrever a seguir
-
-    msg[off] = (char) DEFINE;           // DEFINE = 3, vem do api.h
+    size_t off = 0;                     
+    msg[off] = (char) DEFINE;           // DEFINE = 3, vem lá do api.h
     off += 1;
 
-    strcpy(msg + off, vm_type.id);      // copia o texto; o resto dos 40 bytes fica a '\0'
+    strcpy(msg + off, vm_type.id);      // copia o id
     off += MAX_STRING_SIZE;
 
-    strcpy(msg + off, vm_type.input_folder);
+    strcpy(msg + off, vm_type.input_folder); // copia o input folder
     off += MAX_PATH_SIZE;
 
-    strcpy(msg + off, vm_type.exec_path);
+    strcpy(msg + off, vm_type.exec_path);  // copia a path
     off += MAX_PATH_SIZE;
 
-    memcpy(msg + off, &vm_type.required.ram, sizeof(size_t));
+    memcpy(msg + off, &vm_type.required.ram, sizeof(size_t)); // copia a ram
     off += sizeof(size_t);
 
-    memcpy(msg + off, &vm_type.required.disk, sizeof(size_t));
+    memcpy(msg + off, &vm_type.required.disk, sizeof(size_t)); // copia o disco
     off += sizeof(size_t);
 
-    memcpy(msg + off, &vm_type.required.cpu, sizeof(double));
+    memcpy(msg + off, &vm_type.required.cpu, sizeof(double)); // copia a cpu
     off += sizeof(double);
 
-    // ACRESCENTADO --- Passo 2: enviar o pedido pelo pipe de pedidos ---
+    // envia o pedido pelo pipe de pedidos 
     if (write_all(req_fd, msg, off) != 1) {
         fprintf(stderr, "Failed to send define request.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) pelo pipe de respostas ---
+    // lê a resposta pelo pipe de respostas
     char result;
     if (read_all(resp_fd, &result, 1) != 1) {
         fprintf(stderr, "Failed to read define response.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 4: traduzir o result (0 = sucesso -> devolve 0; senão 1) ---
+   
     if (result == 0) {
         return 0;
     }
     return 1;
 
-    printf("Implement me pls\n"); //nunca vai ser implementado, em tese
+    printf("Implement me pls\n"); //apagar dps 
     return 0;
 }
 
 int cloudIst_reserve(Reservation reservation) {
     (void) reservation;
-    //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
-    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
         fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- o número de itens tem de caber no array (máximo 32) ---
+    // o número de itens tem que caber no array
     if (reservation.items_count == 0 || reservation.items_count > MAX_RESERVATIONS_ITEMS) {
         fprintf(stderr, "Invalid number of items in reservation.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
-    // O buffer tem o tamanho MÁXIMO possível (32 itens). Só enviamos a parte usada (off).
-    // ANTIGO: char msg[1 + MAX_STRING_SIZE + sizeof(size_t)
-    // ANTIGO:          + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+    // montar a mensagem de pedido
+    // Só vai enviar a parte usada (off).
     char msg[1 + MAX_STRING_SIZE + sizeof(size_t)
              + MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))
-             + sizeof(unsigned int)];       // ACRESCENTADO (Ex. 2): espaço para o timeout
+             + sizeof(unsigned int)];       // acréscimo do espaço para o timeout
     memset(msg, 0, sizeof(msg));
 
     size_t off = 0;
 
-    msg[off] = (char) RESERVE;          // RESERVE = 4, vem do api.h
+    msg[off] = (char) RESERVE;          // RESERVE = 4, vem lá do api.h
     off += 1;
 
     strcpy(msg + off, reservation.id);  // id da reserva (40 bytes)
@@ -318,31 +300,30 @@ int cloudIst_reserve(Reservation reservation) {
         strcpy(msg + off, reservation.items[i].vm_type_id);
         off += MAX_STRING_SIZE;
 
-        memcpy(msg + off, &reservation.items[i].amount, sizeof(size_t));
+        memcpy(msg + off, &reservation.items[i].amount, sizeof(size_t));  
         off += sizeof(size_t);
 
         memcpy(msg + off, &reservation.items[i].server_id, sizeof(size_t));
         off += sizeof(size_t);
     }
 
-    // ACRESCENTADO (Ex. 2): o timeout vai no FIM da mensagem
+    // o timeout
     memcpy(msg + off, &reservation.timeout, sizeof(unsigned int));
     off += sizeof(unsigned int);
 
-    // ACRESCENTADO --- Passo 2: enviar o pedido (só os `off` bytes usados) ---
+    //enviar o pedido
     if (write_all(req_fd, msg, off) != 1) {
         fprintf(stderr, "Failed to send reserve request.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) ---
+    // lê a resposta
     char result;
     if (read_all(resp_fd, &result, 1) != 1) {
         fprintf(stderr, "Failed to read reserve response.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 4: 0 = sucesso -> devolve 0; senão devolve 1 ---
     if (result == 0) {
         return 0;
     }
@@ -354,36 +335,31 @@ int cloudIst_reserve(Reservation reservation) {
 
 int cloudIst_run(char *reservation_id) {
     (void) reservation_id;
-    //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
-
-    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
         fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 1: montar a mensagem de pedido ---
-    // Formato: OP_CODE | reservation_id (40 bytes)
+    // monta a mensagem de pedido
     char msg[1 + MAX_STRING_SIZE];
-    memset(msg, 0, sizeof(msg));                    // tudo a '\0'
+    memset(msg, 0, sizeof(msg));                    
 
     msg[0] = (char) EXE;                            // EXE = 5, vem do api.h
-    strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);   // copia o id (máx. 39 chars)
+    strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);   // copia o id 
 
-    // ACRESCENTADO --- Passo 2: enviar o pedido ---
+    // envia o pedido 
     if (write_all(req_fd, msg, sizeof(msg)) != 1) {
         fprintf(stderr, "Failed to send run request.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 3: ler a resposta (1 byte) ---
+    // lê a resposta
     char result;
     if (read_all(resp_fd, &result, 1) != 1) {
         fprintf(stderr, "Failed to read run response.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 4: 0 = sucesso -> devolve 0; senão devolve 1 ---
     if (result == 0) {
         return 0;
     }
@@ -394,26 +370,23 @@ int cloudIst_run(char *reservation_id) {
 }
 
 int cloudIst_list_vms() {
-    //TODO: send List command to the server (through the request pipe) and wait for the response (through the response pipe)
-
-    // ACRESCENTADO --- se nunca houve connect, não há pipes abertos ---
     if (req_fd == -1 || resp_fd == -1) {
         fprintf(stderr, "It's not connected with the server.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 1: enviar o pedido (só o opcode) ---
+    // envia o pedido
     char opcode = (char) LIST;                  // LIST = 6, vem do api.h
     if (write_all(req_fd, &opcode, 1) != 1) {
         fprintf(stderr, "Failed to send list request.\n");
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 2: ler o cabeçalho da resposta: result | num_vms ---
+    // lê o cabeçalho da resposta: result | num_vms
     char result;
     size_t num_vms;
-    if (read_all(resp_fd, &result, 1) != 1 ||
-        read_all(resp_fd, &num_vms, sizeof(size_t)) != 1) {
+    if (read_all(resp_fd, &result, 1) != 1 || 
+        read_all(resp_fd, &num_vms, sizeof(size_t)) != 1) { 
         fprintf(stderr, "Failed to read list response.\n");
         return 1;
     }
@@ -422,7 +395,7 @@ int cloudIst_list_vms() {
         return 1;
     }
 
-    // ACRESCENTADO --- Passo 3: ler as VMs, uma de cada vez, e imprimir ---
+    // lê as VMs, uma de cada vez, e dps imprime
     for (size_t i = 0; i < num_vms; i++) {
         char vm_id[MAX_VM_ID_STRING];
         char vm_type_id[MAX_STRING_SIZE];
@@ -440,11 +413,9 @@ int cloudIst_list_vms() {
             return 1;
         }
 
-        // garantir que as strings terminam em '\0'
         vm_id[MAX_VM_ID_STRING - 1] = '\0';
         vm_type_id[MAX_STRING_SIZE - 1] = '\0';
 
-        // a função que já existia no api.c
         print_vm(vm_id, vm_type_id, server_id, vm_state);
     }
 
@@ -452,7 +423,6 @@ int cloudIst_list_vms() {
 
     printf("Implement me pls\n");
 
-    //TODO: dont forget to print output to stdout using the format from function print_vm()
     return 0;
 }
 
