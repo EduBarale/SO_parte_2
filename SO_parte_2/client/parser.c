@@ -390,7 +390,7 @@ size_t parse_reserve(int fd, Reservation *reservation, size_t max_pairs){
     return 0;
   }
 
-  // ACRESCENTADO (Ex. 2): ler o TIMEOUT (em segundos), logo a seguir ao id
+  // lê o timeout, logo a seguir ao id
   size_t timeout_value;
   if(read_size_t(fd, &timeout_value, &delimiter) != 0 || delimiter != ' '){
     cleanup(fd, delimiter);
