@@ -147,7 +147,7 @@ static void send_signal_to_vms(DataCenter *dc, const char *reservation_id, int c
             VM *vm = res->vms[k];
 
             if (vm != NULL && vm->state == VM_STATE_RUNNING) {
-                // pid deu negativo
+                // usamos pid negativo para enviar sinal a todos os processos do grupo (cpulimit e o processo de exec_path)
                 if (kill(-vm->pid, sig) != 0) {
                     perror("Failed to signal VM");
                 }
@@ -172,20 +172,20 @@ static void *timeout_thread(void *arg) {
         }
     }
 
-    // o tempo acabou, então pedir (com educação) que as VMs terminem
+    // o tempo acabou, então pedir que as VMs terminem
     datacenter_printf("Reservation %s timed out: sending SIGTERM.\n", info.reservation_id);
     send_signal_to_vms(info.dc, info.reservation_id, info.client_id, SIGTERM);
 
     //dá 2 segundos para terminarem
     sleep(2);
 
-    // se ainda estiverem correndo, a gente mata
+    // se ainda estiverem a correr, forçamos a paragem
     if (reservation_still_running(info.dc, info.reservation_id, info.client_id)) {
         datacenter_printf("Reservation %s still running: sending SIGKILL.\n", info.reservation_id);
         send_signal_to_vms(info.dc, info.reservation_id, info.client_id, SIGKILL);
     }
 
-    // avisa o cliente
+    // avisa o processo cliente que a reserva foi terminada pelo servidor, devido ao timeout
     kill(info.client_pid, SIGUSR1);
 
     return NULL;
@@ -215,7 +215,7 @@ static void start_timeout_watcher(DataCenter *dc, const char *reservation_id,
         return;
     }
 
-    pthread_detach(tid);        // ninguém vai fazer join nessa thread
+    pthread_detach(tid);        // ninguém vai fazer join nessa thread, limpa automaticamente assim que terminar
 }
 
 typedef struct {
@@ -271,6 +271,7 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
 
     datacenter_printf("Client %u connected.\n", client_id);
 
+    // para garantir que só há uma reserva em curso
     int has_reservation = 0; 
 
     // o id da reserva da sessão 
@@ -377,12 +378,9 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 break;
             }
 
-            // antes de reservar, tem que a reserva com o id deste cliente
+            // antes de reservar, tem que ter a reserva com o id deste cliente
             reservation.client_id = (int) client_id;                     
             reservation.client_pid = client_pid;                         
-
-            // só para testar (apagar dps) 
-            datacenter_printf("Client %u: reserve %s timeout=%u s\n", client_id, reservation.id, reservation.timeout);
 
             // faz o comando 
             char result = 0;
@@ -398,7 +396,7 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
                 datacenter_printf("Client %u: reservation %s made.\n", client_id, reservation.id);
             }
 
-            // 4) Enviar a resposta (1 byte)
+            // Enviar a resposta (1 byte)
             if (write_all(resp_fd, &result, 1) != 1) {
                 datacenter_printf("Client %u: failed to send reserve response.\n", client_id);
                 break;
@@ -455,7 +453,7 @@ static void handle_session(DataCenter *dc, const char *req_path, const char *res
         break;
     }
 
-    // limpeza da reserva pra sair (ou disconnect ou cliente que crashou)
+    // limpeza da reserva para sair (ou disconnect ou cliente que crashou)
     if (has_reservation) {
         if (reservation_cancel_if_pending(dc, my_reservation_id, (int) client_id)) {
             datacenter_printf("Client %u: pending reservation %s cancelled.\n", client_id, my_reservation_id);
@@ -524,7 +522,7 @@ static void buffer_pop(SessionRequest *request) {
     pthread_mutex_unlock(&session_buffer.lock);
 }
 
-// tira um pedido, aí atende o cliente e dps repete
+// tira um pedido, atende o cliente e depois repete
 static void *worker_thread(void *arg) {
     DataCenter *dc = (DataCenter *) arg;
 
@@ -666,7 +664,7 @@ int main(int argc, char **argv){
         buffer_push(&request);      // se o buffer estiver cheio, a anfitriã espera 
     }
 
-    // se ferrar, fecha e libera
+    // se houver algum problema, fecha e liberta
     close(register_fd);
     unlink(register_fifo_path);
 

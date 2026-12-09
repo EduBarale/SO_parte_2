@@ -405,7 +405,7 @@ static long vm_cpu_limit(DataCenter *dc, VMType *type) {
 
 void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
 	// manda um sinal ao cpulimit e ao programa com um o kill(-pid, ...).
-	setpgid(0, 0);
+	setpgid(0, 0); // o primeiro 0 significa processo atual, o segundo significa usar o proprio PID como pid do grupo
 	
 	// RAM
 	struct rlimit mem_limit;
