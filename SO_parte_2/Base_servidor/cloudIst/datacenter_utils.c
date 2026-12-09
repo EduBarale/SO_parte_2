@@ -529,7 +529,7 @@ int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, in
 	pthread_mutex_lock(&dc->lock);
 
 	// procurar a reserva pelo id.
-	size_t idx = dc->num_reservations;
+	size_t idx = dc->num_reservations; // iniciado com um valor fora dos indices válidos
 	for (size_t i = 0; i < dc->num_reservations; i++) {
 		if (strcmp(dc->reservations[i].id, reservation_id) == 0) {
 			idx = i;

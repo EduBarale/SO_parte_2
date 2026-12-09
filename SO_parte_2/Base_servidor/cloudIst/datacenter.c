@@ -547,7 +547,7 @@ void datacenter_wait(unsigned int delay_ms){
   nanosleep(&delay, NULL);
 }
 
-
+// uma cópia de datacenter_run que não processa os ficheiros .conf pelo o que não recebe o diretorio e o num_workers
 int datacenter_setup_servers(DataCenter *dc,
                              size_t num_servers,
                              Resources *resources,

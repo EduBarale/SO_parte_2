@@ -78,6 +78,7 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
  * @return 0 on success.
  * @return 1 on error.
  */
+int vm_prepare_directory(const char *reservation_id, VM *vm, char *vm_dir, size_t size);
 
  /**
  * Cancela a reserva de um cliente se ainda estiver PENDING,
@@ -93,7 +94,6 @@ void reservation_destroy(DataCenter *dc, Reservation *reservation);
  */
 int reservation_cancel_if_pending(DataCenter *dc, const char *reservation_id, int client_id);
 
-int vm_prepare_directory(const char *reservation_id, VM *vm, char *vm_dir, size_t size);
 
 /**
  * Runs in the child process after fork(): sets resource limits (RAM,
