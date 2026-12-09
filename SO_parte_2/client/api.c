@@ -57,7 +57,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     (void) server_pipe_path;
     (void) client_id;
 
-    //os  fifos tem q ter o máximo de 40 chars contando o \0
+    //os fifos tem que ter o máximo de 40 chars contando o \0
     if(strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH){
         fprintf(stderr, "The pipe name is too long.\n");
         return 1; 
@@ -110,7 +110,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         return 1;
     }
 
-    // acho que aq vai ser o write_all com a mensagem toda
+    // aqui vai ser o write_all com a mensagem toda
     if (write_all(server_fd, msg, off) != 1) {
         close(server_fd);
         unlink(req_pipe_path);
@@ -118,9 +118,10 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         return 1;
     }
     close(server_fd);    // já não precisamos do pipe do servidor
+    // apenas serve como registo inicial, o resto dos pedidos fazem se por req e resp
 
-    // aparentemente um fifo de leitura fica parado até alguém abrir o de escrita (msm coisa
-    // ao contrário),ent a ordem tem q ser igual nos dois.
+    // um fifo de leitura fica parado até alguém abrir o de escrita (mesma coisa
+    // ao contrário),então a ordem tem que ser igual nos dois.
     resp_fd = open(resp_pipe_path, O_RDONLY);   // 1º: resposta (leitura)
     if (resp_fd == -1) {
         perror("Failed to open response pipe");
@@ -138,11 +139,10 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
         return 1;
     }
 
-    // TODO: These values should be initialized with data received from the server
     size_t num_servers = 0, ram = 0, disk = 0;
     double cpus = 0.0;
 
-    // Formato do enunciado dnv: result (char) | num_servers | ram | disk | cpus
+    // Formato do enunciado: result (char) | num_servers | ram | disk | cpus
     char result;
     if (read_all(resp_fd, &result, 1) != 1 ||
         read_all(resp_fd, &num_servers, sizeof(size_t)) != 1 ||
@@ -178,7 +178,7 @@ int cloudIst_disconnect(void){
         return 1; 
     }
 
-    //avisar o servidor de que o usuário embora com o opcode 2
+    //avisar o servidor de que o usuário quer sair com o opcode 2
     char opcode = (char) DISCONNECT; // o valor tá no api.h 
     int failed = 0;
 
@@ -198,12 +198,11 @@ int cloudIst_disconnect(void){
     unlink(saved_req_path);
     unlink(saved_resp_path);
 
-    //caso deu merda ao mandar, mostrar erro 
+    //caso deu erro ao mandar
     if (failed){
         return 1;
     }
 
-    printf("Implement me pls\n");
     return 0;
 }
 
@@ -220,7 +219,7 @@ int cloudIst_define(VMType vm_type) {
     memset(msg, 0, sizeof(msg));        
 
     size_t off = 0;                     
-    msg[off] = (char) DEFINE;           // DEFINE = 3, vem lá do api.h
+    msg[off] = (char) DEFINE;           // DEFINE = 3, vem do api.h
     off += 1;
 
     strcpy(msg + off, vm_type.id);      // copia o id
@@ -260,8 +259,6 @@ int cloudIst_define(VMType vm_type) {
     }
     return 1;
 
-    printf("Implement me pls\n"); //apagar dps 
-    return 0;
 }
 
 int cloudIst_reserve(Reservation reservation) {
@@ -271,7 +268,7 @@ int cloudIst_reserve(Reservation reservation) {
         return 1;
     }
 
-    // o número de itens tem que caber no array
+    // o número de itens que tem de caber no array
     if (reservation.items_count == 0 || reservation.items_count > MAX_RESERVATIONS_ITEMS) {
         fprintf(stderr, "Invalid number of items in reservation.\n");
         return 1;
@@ -295,7 +292,7 @@ int cloudIst_reserve(Reservation reservation) {
     memcpy(msg + off, &reservation.items_count, sizeof(size_t));   // quantos itens vêm a seguir
     off += sizeof(size_t);
 
-    // um bloco de 56 bytes por cada item
+    // um bloco de 56 bytes por cada item (40 da string e 8 de cada size_t)
     for (size_t i = 0; i < reservation.items_count; i++) {
         strcpy(msg + off, reservation.items[i].vm_type_id);
         off += MAX_STRING_SIZE;
@@ -329,8 +326,6 @@ int cloudIst_reserve(Reservation reservation) {
     }
     return 1;
 
-    printf("Implement me pls\n");
-    return 0;
 }
 
 int cloudIst_run(char *reservation_id) {
@@ -365,8 +360,6 @@ int cloudIst_run(char *reservation_id) {
     }
     return 1;
 
-    printf("Implement me pls\n");
-    return 0;
 }
 
 int cloudIst_list_vms() {
@@ -395,7 +388,7 @@ int cloudIst_list_vms() {
         return 1;
     }
 
-    // lê as VMs, uma de cada vez, e dps imprime
+    // lê as VMs, uma de cada vez, e depois imprime
     for (size_t i = 0; i < num_vms; i++) {
         char vm_id[MAX_VM_ID_STRING];
         char vm_type_id[MAX_STRING_SIZE];
@@ -413,6 +406,7 @@ int cloudIst_list_vms() {
             return 1;
         }
 
+        // garante que o print_vm não lê fora do array
         vm_id[MAX_VM_ID_STRING - 1] = '\0';
         vm_type_id[MAX_STRING_SIZE - 1] = '\0';
 
@@ -421,9 +415,6 @@ int cloudIst_list_vms() {
 
     return 0;
 
-    printf("Implement me pls\n");
-
-    return 0;
 }
 
 
