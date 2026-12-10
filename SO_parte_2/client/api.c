@@ -97,7 +97,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     memcpy(msg + off, &client_id, sizeof(unsigned int)); // é o unsigned int client_id
     off += sizeof(unsigned int);
 
-    // ACRESCENTADO (Ex. 2): o nosso PID, para o servidor nos poder enviar o SIGUSR1
+    //o pid para o servidor nos poder enviar o SIGUSR1
     pid_t my_pid = getpid();
     memcpy(msg + off, &my_pid, sizeof(pid_t));
     off += sizeof(pid_t);
